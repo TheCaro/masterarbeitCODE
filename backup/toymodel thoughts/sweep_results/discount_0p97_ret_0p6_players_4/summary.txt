@@ -1,0 +1,5 @@
+Checked 200 initial strategies.
+Found 2 unique convergent strategies.
+
+Unique Strategy 0: Found 52 times (see unique_strategy_0.csv)
+Unique Strategy 1: Found 86 times (see unique_strategy_1.csv)
