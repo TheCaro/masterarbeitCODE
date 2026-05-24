@@ -1,5 +1,5 @@
 from unittest import result
-from config import discount_factor, no_players, outgoing_flights_per_area, internal_flights, cost_factor, retention, allocation, oil_imp, oil_exp, oil_neutral, forest_benefits, agg_redistribution, benefit_em_red, no_exp, no_imp
+from config import discount_factor, no_players, outgoing_flights_per_area, internal_flights, cost_factor, retention, allocation, oil_imp, oil_exp, oil_neutral, forest_benefits, agg_redistribution, benefit_em_red, no_exp, no_imp, no_neutral
 import numpy as np
 import pandas as pd
 from IPython.display import display
@@ -15,41 +15,35 @@ def compute_utilities(participation):
     sum_tax_burden = 0
     sum_tax_income = 0
 
-    # utility importing
-    tax_income = retention * participation[0] * (outgoing_flights_per_area + internal_flights * 1/no_players +(1-participation[1])*outgoing_flights_per_area/(no_players-1) + (1-participation[2])*outgoing_flights_per_area/(no_players-1))
-    tax_burden = ((1-participation[0])*((participation[1]*2*outgoing_flights_per_area/(no_players-1) + participation[2]*2*outgoing_flights_per_area/(no_players-1)))
-                + participation[0]*(2*internal_flights/no_players+2*outgoing_flights_per_area)) * cost_factor
-    gpgi = donation * (allocation[0] * oil_imp + allocation[1] * forest_benefits)
+    utilities = []
 
-    sum_tax_burden += tax_burden
-    sum_tax_income += tax_income
-    imp_utility = tax_income - tax_burden + gpgi + redistribution_effect/no_imp + climate_benefits
+    for i in range(no_players):
+        # calculate tax income mapping generic sum of other players
+        other_non_participating_sum = sum((1-participation[j]) * outgoing_flights_per_area/(no_players-1) for j in range(no_players) if j != i)
+        tax_income = retention * participation[i] * (outgoing_flights_per_area + internal_flights * 1/no_players + other_non_participating_sum)
+        
+        # calculate tax burden mapping generic sum of other players
+        other_participating_sum = sum(participation[j] * 2 * outgoing_flights_per_area/(no_players-1) for j in range(no_players) if j != i)
+        tax_burden = ((1-participation[i]) * other_participating_sum + participation[i]*(2*internal_flights/no_players+2*outgoing_flights_per_area)) * cost_factor
 
-    # utility exporting
-    tax_income = retention * participation[1] * (outgoing_flights_per_area + internal_flights * 1/no_players +(1-participation[0])*outgoing_flights_per_area/(no_players-1) + (1-participation[2])*outgoing_flights_per_area/(no_players-1))
-    tax_burden = ((1-participation[1])*((participation[0]*2*outgoing_flights_per_area/(no_players-1) + participation[2]*2*outgoing_flights_per_area/(no_players-1)))
-                + participation[1]*(2*internal_flights/no_players+2*outgoing_flights_per_area)) * cost_factor
-    gpgi = donation * (allocation[0] * oil_exp + allocation[1] * forest_benefits)
-  
-    sum_tax_burden += tax_burden
-    sum_tax_income += tax_income
-    exp_utility = tax_income - tax_burden + gpgi - redistribution_effect/no_exp+ climate_benefits
+        sum_tax_burden += tax_burden
+        sum_tax_income += tax_income
 
-
-    # utility neutral
-    tax_income = retention * participation[2] * (outgoing_flights_per_area + internal_flights * 1/no_players +(1-participation[1])*outgoing_flights_per_area/(no_players-1) + (1-participation[0])*outgoing_flights_per_area/(no_players-1))
-    tax_burden = ((1-participation[2])*(participation[1]*2*outgoing_flights_per_area/(no_players-1) + participation[0]*2*outgoing_flights_per_area/(no_players-1))
-                + participation[2]*(2*internal_flights/no_players+2*outgoing_flights_per_area)) * cost_factor
-    gpgi = donation * (allocation[0] * oil_neutral + allocation[1] * forest_benefits)
-
-    sum_tax_burden += tax_burden
-    sum_tax_income += tax_income
-    
-    neutral_utility = tax_income - tax_burden + gpgi + climate_benefits
+        if i < no_imp: # importer
+            gpgi = donation * (allocation[0] * oil_imp + allocation[1] * forest_benefits)
+            utils = tax_income - tax_burden + gpgi + (redistribution_effect/no_imp if no_imp > 0 else 0) + climate_benefits
+        elif i < no_imp + no_exp: # exporter
+            gpgi = donation * (allocation[0] * oil_exp + allocation[1] * forest_benefits)
+            utils = tax_income - tax_burden + gpgi - (redistribution_effect/no_exp if no_exp > 0 else 0) + climate_benefits
+        else: # neutral
+            gpgi = donation * (allocation[0] * oil_neutral + allocation[1] * forest_benefits)
+            utils = tax_income - tax_burden + gpgi + climate_benefits
+            
+        utilities.append(utils)
 
     if abs(sum_tax_burden - sum_tax_income/retention) > 1e-6:
         raise Exception("Warning: tax burden exceeds tax income by " + str(sum_tax_burden - sum_tax_income))
-    return imp_utility, exp_utility, neutral_utility
+    return tuple(utilities)    
 
 
 def write_base_matrix():
@@ -64,19 +58,67 @@ def write_base_matrix():
                 util_tensor[i, j, k, :] = u
     return util_tensor
 
-def display_util_matrix(result):
-    # Build two 2x2 matrices with 3D vectors in each cell (no rounding)
-    idx = pd.Index(["I=0", "I=1"], name="Importer (i)")
-    cols = pd.Index(["E=0", "E=1"], name="Exporter (j)")
 
-    # Ensure no truncation in ou0 cells
+import itertools
+import matplotlib.pyplot as plt
+import seaborn as sns
+def display_util_matrix(result=None):
+    # Ensure no truncation in output cells
     pd.set_option('display.max_colwidth', None)
-
-    for k in [1, 0]:  # first show Neutral=1, then Neutral=0
-        data = [[tuple(result[i, j, k, :]) for j in range(2)] for i in range(2)]
-        df_vec = pd.DataFrame(data, index=idx, columns=cols)
-        print(f"/nMatrix für Neutral = {k} (Einträge sind [I, E, N])")
-        display(df_vec)
+    
+    # Assign labels based on groupings in config
+    player_names = {}
+    for i in range(no_players):
+        if i < no_imp:
+            player_names[i] = f"Imp_{i}"
+        elif i < no_imp + no_exp:
+            player_names[i] = f"Exp_{i}"
+        else:
+            player_names[i] = f"Neu_{i}"
+            
+    # To reduce output noise, we will just show the matrix for the FIRST player of each type.
+    types_to_show = []
+    if no_imp > 0: types_to_show.append(0)
+    if no_exp > 0: types_to_show.append(no_imp)
+    if no_neutral > 0: types_to_show.append(no_imp + no_exp)
+    
+    for p in types_to_show:
+        name = player_names.get(p, f"Player {p}")
+        other_players = [i for i in range(no_players) if i != p]
+        other_names = [player_names.get(i, f"P{i}") for i in other_players]
+        
+        # All combinations of what the OTHER players could play
+        other_states = list(itertools.product([0, 1], repeat=no_players - 1))
+        
+        # Build 1 or 0 binary combinations properly formatted
+        col_labels = [",\n".join([f"{n}={act}" for n, act in zip(other_names, os)]) for os in other_states]
+        
+        # Build a 2D matrix (player action x combinations of others' actions)
+        df = pd.DataFrame(index=[f"{name}=0", f"{name}=1"], columns=col_labels, dtype=float)
+        
+        for p_action in [0, 1]:
+            for os_idx, os_action in enumerate(other_states):
+                full_state = np.zeros(no_players, dtype=int)
+                full_state[p] = p_action
+                for idx, other_p in enumerate(other_players):
+                    full_state[other_p] = os_action[idx]
+                
+                # Calculate
+                utils = compute_utilities(full_state)
+                df.loc[f"{name}={p_action}", col_labels[os_idx]] = round(utils[p], 5)
+                
+        title = f"Stage-Game Payoffs for type {name.split('_')[0]} (Showing utility for {name})"
+        print(f"\n--- {title} ---")
+        display(df)
+        
+        # Plot as heatmap figure
+        plt.figure(figsize=(10, 3))
+        sns.heatmap(df, annot=True, fmt=".4f", cmap="coolwarm", cbar=True)
+        plt.title(title)
+        plt.xticks(rotation=45, ha='right')
+        plt.yticks(rotation=0)
+        plt.tight_layout()
+        plt.show()
 
 
 def check_indiffernce():

@@ -1,0 +1,5 @@
+Checked 200 random initial strategies.
+Found 2 unique MPE.
+
+Unique Strategy 0: found 198 times (see unique_strategy_0_count_198.csv)
+Unique Strategy 1: found 2 times (see unique_strategy_1_count_2.csv)
