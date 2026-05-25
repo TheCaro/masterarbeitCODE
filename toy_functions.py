@@ -59,23 +59,37 @@ def compute_utilities(participation, p=default_params):
         raise Exception("Warning: tax burden / income mismatch: " + str(sum_tax_burden - sum_tax_income))
     return tuple(utilities)
 
+def compute_utility_matrix(states, p):
+    """Stage-game utility of every state for every player. Independent of the
+    strategy, so computed once per run."""
+    return np.array([compute_utilities(s, p) for s in states])
 
-def check_one_shot_deviation_matrix(strategy, state, player, states, state_to_index, p=default_params):
-    """Long-run utility difference (no-deviation minus one-shot deviation) for
-    `player` at `state` under `strategy`. Negative => deviation is profitable."""
-    n_states = len(states)
+
+def compute_limit_matrix(strategy, n_states, p):
+    """(I - discount * transition)^-1 for the given strategy. Depends only on the
+    strategy, so computed once per strategy instead of per player/state check."""
     transition_matrix = np.zeros((n_states, n_states))
     selection_prob = 1 / p.no_players
-
     for state_index in range(n_states):
         for player_index in range(p.no_players):
             next_state_index = strategy[state_index, player_index]
             transition_matrix[state_index, next_state_index] += selection_prob
+    return np.linalg.inv(np.eye(n_states) - p.discount_factor * transition_matrix)
 
-    I = np.eye(n_states)
-    limit_matrix = np.linalg.inv(I - p.discount_factor * transition_matrix)
 
-    utility_vector = np.array([compute_utilities(states[i], p)[player] for i in range(n_states)])
+def check_one_shot_deviation_matrix(strategy, state, player, states, state_to_index,
+                                    p=default_params, limit_matrix=None, utility_matrix=None):
+    """Long-run utility difference (no-deviation minus one-shot deviation) for
+    `player` at `state` under `strategy`. Negative => deviation is profitable.
+
+    `limit_matrix` and `utility_matrix` are reused if supplied; otherwise they are
+    computed here (convenient for standalone calls, slower in a loop)."""
+    n_states = len(states)
+    if limit_matrix is None:
+        limit_matrix = compute_limit_matrix(strategy, n_states, p)
+    if utility_matrix is None:
+        utility_matrix = compute_utility_matrix(states, p)
+    utility_vector = utility_matrix[:, player]
 
     s_index = state_to_index[tuple(state)]
     next_state_index = strategy[s_index, player]

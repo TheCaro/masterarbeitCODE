@@ -53,8 +53,8 @@ class Params:
 def make_params(no_players, retention, discount_factor):
     """Compute all derived parameters once for a given sweep combination."""
     no_imp = no_players // 2
-    no_exp = no_players - no_imp
-    no_neutral = 0
+    no_exp = no_imp
+    no_neutral = no_players - no_imp - no_exp
 
     outgoing_flights_per_area = (1 / no_players) * (1 - internal_flights)
     agg_redistribution = benefit_em_red * terms_of_trade / climate_benefits
@@ -80,5 +80,3 @@ def make_params(no_players, retention, discount_factor):
     )
 
 
-# Default params (the old fixed 1-importer / 1-exporter setup) for ad-hoc use.
-default_params = make_params(no_players=2, retention=0.6, discount_factor=0.9999999999)
